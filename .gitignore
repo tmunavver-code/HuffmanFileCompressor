@@ -1,0 +1,4 @@
+encoder
+decoder
+*.huf
+outputFile.txt

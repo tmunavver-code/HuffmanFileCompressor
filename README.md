@@ -1,0 +1,116 @@
+# Huffman File Compressor
+
+A simple command-line file compressor/decompressor in C++ that implements the classic **Huffman coding** algorithm for lossless compression of text files.
+
+## Architecture
+
+The project is split into a reusable `huffman` class and two thin CLI drivers:
+
+```
+huffman.hpp     Class + Node struct declarations (the "API")
+huffman.cpp     All algorithm logic (implementation)
+encode.cpp      main() for compressing a file  -> builds the "encoder" executable
+decode.cpp      main() for decompressing a file -> builds the "decoder" executable
+inputFile.txt   Sample input used for testing
+compressed.huf  Sample compressed output
+outputFile.txt  Sample decompressed output (should match inputFile.txt)
+```
+
+### Core data structure — `Node`
+
+```cpp
+struct Node {
+    char data;      // character this node represents (leaf nodes only)
+    unsigned freq;   // frequency of that character in the input
+    string code;     // the Huffman bit-code assigned to this character
+    Node *left, *right;
+};
+```
+
+Internal (non-leaf) nodes are built purely from the combined frequency of their children; only leaf nodes carry real `data`.
+
+### The `huffman` class
+
+| Stage | Method | What it does |
+|---|---|---|
+| 1 | `createArr()` | Initializes a 128-entry array of `Node*`, one per ASCII character, frequency 0. |
+| 2 | `createMinHeap()` | Reads the input file once, counts character frequencies, and pushes every character that actually appears into a min-heap (`priority_queue`) ordered by frequency. |
+| 3 | `createTree()` | Repeatedly pops the two lowest-frequency nodes, merges them under a new internal node (`freq = left + right`), and pushes the merged node back — classic greedy Huffman tree construction — until one root remains. |
+| 4 | `createCodes()` | `traverse()`s the tree depth-first, appending `'0'` for each left branch and `'1'` for each right branch, assigning the resulting bit-string as `code` to every leaf. |
+| 5 | `saveEncodedFile()` | Writes the `.huf` output: first the serialized Huffman tree (so the file is self-describing), then the actual data re-encoded as Huffman bit-codes packed into bytes, then a trailing byte recording how many padding bits were added to the last byte. |
+| 6 | `getTree()` | (Decompression) Reads the serialized tree back from the compressed file's header and reconstructs it via `buildTree()`. |
+| 7 | `saveDecodedFile()` | (Decompression) Walks the reconstructed tree bit-by-bit using the encoded data, emitting a character each time a leaf is reached, until the original file is fully restored. |
+
+Two small bit/byte helpers (`binToDec`, `decToBin`) convert between 8-character `"0"/"1"` strings and the `unsigned char` bytes actually written to disk, since bit-packing is done manually rather than through a bitset/library type.
+
+Public API exposed by the class:
+
+```cpp
+huffman f(inputPath, outputPath);
+f.compress();     // inputPath -> outputPath (.huf)
+f.decompress();   // inputPath (.huf) -> outputPath (original)
+```
+
+### Compressed file format (`.huf`)
+
+```
+[1 byte]            number of distinct characters in the tree (heap size)
+[size * 17 bytes]   per character: 1 byte raw char + 16 bytes encoding its Huffman code
+[N bytes]           the file's data, Huffman-coded and packed 8 bits per byte
+[1 byte]            number of padding zero-bits added to the final byte
+```
+
+This makes every compressed file self-contained — no external dictionary is needed to decompress it.
+
+### Data flow
+
+```
+                compress()                              decompress()
+inputFile.txt ───────────────▶ compressed.huf ───────────────▶ outputFile.txt
+   (read freq,                 (tree header +                 (rebuild tree,
+    build tree,                 packed bits)                   walk bits -> chars)
+    assign codes)
+```
+
+## How to run
+
+Requires a C++ compiler (g++ / clang++) supporting C++11 or later.
+
+### 1. Build
+
+From the project root:
+
+```bash
+g++ -std=c++11 -O2 encode.cpp huffman.cpp -o encoder
+g++ -std=c++11 -O2 decode.cpp huffman.cpp -o decoder
+```
+
+This produces two executables: `encoder` and `decoder`.
+
+### 2. Compress a file
+
+```bash
+./encoder <input-file> <output-file.huf>
+# example:
+./encoder inputFile.txt compressed.huf
+```
+
+### 3. Decompress a file
+
+```bash
+./decoder <compressed-file.huf> <output-file>
+# example:
+./decoder compressed.huf outputFile.txt
+```
+
+### 4. Verify round-trip integrity
+
+```bash
+diff inputFile.txt outputFile.txt && echo "Match: lossless round-trip OK"
+```
+
+## Notes / limitations
+
+- Only the 128 ASCII characters are tracked (`char` indices 0–127), so UTF-8 input with multi-byte characters outside plain ASCII is not supported.
+- Designed for text files; any byte stream in that range will technically work but hasn't been the target use case.
+- `encoder`/`decoder` are compiled binaries — consider adding them to `.gitignore` rather than committing them, since they're regenerated by the build step above.
